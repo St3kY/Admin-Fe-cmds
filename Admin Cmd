@@ -1,0 +1,790 @@
+-- Ultimate Executor-style CmdBar (Single-file LocalScript)
+-- Owner / Permadmin ID: 7383213042
+-- Place into StarterPlayer -> StarterPlayerScripts
+
+-- Services
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local StarterGui = game:GetService("StarterGui")
+
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+-- RemoteEvent setup (for server-impacting commands)
+local remFolder = ReplicatedStorage:FindFirstChild("Executor_Remotes")
+if not remFolder then
+    remFolder = Instance.new("Folder")
+    remFolder.Name = "Executor_Remotes"
+    remFolder.Parent = ReplicatedStorage
+end
+local AdminRemote = remFolder:FindFirstChild("AdminCommand")
+if not AdminRemote then
+    AdminRemote = Instance.new("RemoteEvent")
+    AdminRemote.Name = "AdminCommand"
+    AdminRemote.Parent = remFolder
+end
+
+-- Owner constant
+local OWNER_ID = 7383213042
+
+-- Utilities
+local function sysMsg(text, color)
+    pcall(function()
+        StarterGui:SetCore("ChatMakeSystemMessage", {
+            Text = "[Executor] "..tostring(text);
+            Color = color or Color3.fromRGB(120,220,140);
+            Font = Enum.Font.SourceSansBold;
+            FontSize = Enum.FontSize.Size14;
+        })
+    end)
+end
+
+local function notify(text, dur)
+    dur = dur or 4
+    pcall(function() StarterGui:SetCore("SendNotification", {Title="Executor", Text=text, Duration=dur}) end)
+end
+
+local function trim(s) return (s:gsub("^%s*(.-)%s*$", "%1")) end
+local function splitArgs(s)
+    local t = {}
+    for token in s:gmatch("%S+") do table.insert(t, token) end
+    return t
+end
+
+-- GUI building
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "Executor_Ultimate"
+screenGui.ResetOnSpawn = false
+screenGui.Parent = PlayerGui
+
+local main = Instance.new("Frame", screenGui)
+main.Name = "CmdBar"
+main.Size = UDim2.new(0, 520, 0, 48)
+main.Position = UDim2.new(0.5, -260, 0.92, -28)
+main.AnchorPoint = Vector2.new(0.5, 0.5)
+main.BackgroundColor3 = Color3.fromRGB(8,24,43)
+main.BorderSizePixel = 0
+main.Active = true
+
+local mainCorner = Instance.new("UICorner", main)
+mainCorner.CornerRadius = UDim.new(0,8)
+
+local title = Instance.new("TextLabel", main)
+title.Size = UDim2.new(0,120,1,0)
+title.Position = UDim2.new(0,8,0,0)
+title.BackgroundTransparency = 1
+title.Text = "EXECUTOR"
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.TextColor3 = Color3.fromRGB(170,210,255)
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local inputBox = Instance.new("TextBox", main)
+inputBox.Size = UDim2.new(0,320,0,32)
+inputBox.Position = UDim2.new(0,136,0.5,-16)
+inputBox.AnchorPoint = Vector2.new(0,0.5)
+inputBox.PlaceholderText = "/cmds"
+inputBox.ClearTextOnFocus = false
+inputBox.BackgroundColor3 = Color3.fromRGB(6,18,30)
+inputBox.TextColor3 = Color3.fromRGB(230,240,255)
+inputBox.Font = Enum.Font.Gotham
+inputBox.TextSize = 16
+local inputCorner = Instance.new("UICorner", inputBox); inputCorner.CornerRadius = UDim.new(0,6)
+
+local execBtn = Instance.new("TextButton", main)
+execBtn.Size = UDim2.new(0,72,0,32)
+execBtn.Position = UDim2.new(1,-80,0.5,-16)
+execBtn.AnchorPoint = Vector2.new(1,0.5)
+execBtn.Text = "Exec"
+execBtn.Font = Enum.Font.GothamSemibold
+execBtn.TextSize = 14
+execBtn.BackgroundColor3 = Color3.fromRGB(12,34,60)
+execBtn.TextColor3 = Color3.fromRGB(200,230,255)
+local execCorner = Instance.new("UICorner", execBtn); execCorner.CornerRadius = UDim.new(0,6)
+
+local mobileBtn = Instance.new("TextButton", main)
+mobileBtn.Size = UDim2.new(0,36,0,36)
+mobileBtn.Position = UDim2.new(1,-36,0,6)
+mobileBtn.AnchorPoint = Vector2.new(1,0)
+mobileBtn.Text = "≡"
+mobileBtn.Font = Enum.Font.GothamBold
+mobileBtn.TextSize = 18
+mobileBtn.BackgroundColor3 = Color3.fromRGB(10,28,48)
+mobileBtn.TextColor3 = Color3.fromRGB(200,230,255)
+Instance.new("UICorner", mobileBtn).CornerRadius = UDim.new(0,6)
+
+local feedback = Instance.new("TextLabel", main)
+feedback.Size = UDim2.new(1, -20, 0, 14)
+feedback.Position = UDim2.new(0,10,1,-18)
+feedback.BackgroundTransparency = 1
+feedback.Font = Enum.Font.Gotham
+feedback.TextSize = 12
+feedback.TextColor3 = Color3.fromRGB(170,190,210)
+feedback.Text = "Executor ready (type /cmds)"
+
+-- Suggestion panel
+local suggest = Instance.new("Frame", screenGui)
+suggest.Size = UDim2.new(0, 420, 0, 160)
+suggest.Position = UDim2.new(0.5, -210, 0.92, -200)
+suggest.AnchorPoint = Vector2.new(0.5, 0)
+suggest.BackgroundTransparency = 0.15
+suggest.BackgroundColor3 = Color3.fromRGB(6,12,22)
+suggest.Visible = false
+Instance.new("UICorner", suggest).CornerRadius = UDim.new(0,6)
+local suggestLayout = Instance.new("UIListLayout", suggest)
+suggestLayout.FillDirection = Enum.FillDirection.Vertical
+suggestLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
+suggestLayout.SortOrder = Enum.SortOrder.LayoutOrder
+
+-- Command registry (many names)
+local commandNames = {
+    -- Movement / character (base + on/off + un- aliases)
+    "fly","fly on","fly off","unfly",
+    "noclip","noclip on","noclip off","unnoclip",
+    "invisible","invisible on","invisible off","uninvisible",
+    "freecam","freecam on","freecam off","unfreecam",
+    "speed","speed reset","jumppower","jumppower reset","hipheight","hipheight reset",
+    "gravity","gravity reset","sit","stand","spin","spin stop","unspin",
+    "size","shrink","giant","fling","unfling","rocket","unrocket","superjump","unsuperjump","btools",
+    -- Teleport / position
+    "tp","to","goto","bring","savepos","loadpos","loopgoto","unloopgoto","orbit","unorbit","view","unview",
+    -- Player management
+    "kick","ban","unban","mute","unmute","jail","unjail","freeze","unfreeze","clone","unclone","kill","respawn","tools",
+    "admin","unadmin","permadmin","warnings","warn","resetwarns","history","shadowban","unshadowban","spectate","un-spectate",
+    -- Visual / effects
+    "flash","unflash","neon","unneon","sparkles","unsparkles","fire","unfire","smoke","unsmoke","particle","unparticle",
+    "ghost","unghost","rainbow","unrainbow","trail","untrail","light","unlight","dark","undark","shiny","unshiny",
+    "bighead","unbighead","smallhead","unsmallhead","faceless","unfaceless",
+    -- Trolling / fun
+    "spinplayer","unspinplayer","rocketplayer","unrocketplayer","flingplayer","unflingplayer","confuse","unconfuse","blind","unblind",
+    "screenflash","explode","dance","stopdance","wave","laugh","point","sitdance","unsitdance","rickroll","owoify","meme","prank",
+    -- Server / game
+    "voting","announce","msg","system","logs","cmds","help","time","day","night","fog","unfog","music","stopmusic","volume","playsound",
+    -- Utility / tools
+    "dex","remotespy","f3x","flygui","unflygui","noclipgui","unnoclipgui","camlock","uncamlock","aimbot","unaimbot","autofarm","unautofarm",
+    "antiafk","unantiafk","serverhop","rejoin","lag","unlag",
+    -- Economy / shop
+    "money add","money remove","money set","money check","givecash","setcash","coins add","coins remove","points add","points set",
+    "shop open","shop buy","shop sell","item grant","item revoke","balance","pay","daily","reward","voucher",
+    -- Build / world editing
+    "copy","paste","undo","redo","select","delete","duplicate","move","rotate","scale","material","color","anchor","weld","unweld",
+    "addlight","removelight","paint","terrain paint","terrain smooth","terrain fill","spawnmodel","removeall","buildmode",
+    -- NPC / AI / pets
+    "spawnnpc","despawnnpc","npc follow","npc attack","npc idle","npc patrol","npc sethealth","npc setai","pet spawn","pet summon","pet dismiss",
+    "pet feed","pet evolve","boss spawn","mob spawn","mob clear",
+    -- Vehicles
+    "veh spawn","veh remove","veh lock","veh unlock","veh drive","veh stop","veh speed","veh flip","veh repair","veh explode",
+    -- Admin utilities
+    "ip","warn","warnings","resetwarns","history","shadowban","unshadowban","spectate","forcejoin","forcereset","purgechat","clearpins","modlog",
+    "quickban","quickkick",
+    -- Events / minigames
+    "minigame start","minigame stop","minigame join","minigame leave","event announce","treasure spawn","race start","race stop",
+    "team create","team add","team remove",
+    -- Audio / music advanced
+    "play","stop","pause","resume","volume set","queue add","queue next","radio on","radio off","ambience set","voice mute","voice unmute",
+    -- Cosmetics / avatar
+    "hat give","hat remove","face set","bodyscale set","emote","outfit save","outfit equip","skin","makeup","particle attach",
+    -- Shortcuts / macro
+    "bind","unbind","macro record","macro stop","macro play","quick exec","hotbar set","hotbar use",
+    -- Debug / dev
+    "inspect","printtree","trace","spyremote","perf stats","mem snapshot","gc collect","script list","script disable","script enable",
+    "run","uploadlog",
+    -- Performance / safety
+    "fps cap","fps unlock","lagserver","optimize","cleanup","limit parts","safety toggle","maxplayers set","anticheat",
+    "whitelist add","whitelist remove","blacklist add","blacklist remove",
+    -- Map / weather / time
+    "weather set","rain on","rain off","snow on","snow off","wind set","sun intensity","fog set","day set","time freeze","seasons",
+    -- AI / bots / automation
+    "autofarm start","autofarm stop","autorebirth on","autoclick on","autoloot on","autoquest start","autosell on","autofish on",
+    -- Misc / easter eggs
+    "rickroll player","owoify text","bigmac player","meme spawn","prank player","c4 player","boombox spawn","suddendeath on","slowmo on","bullet time on",
+    -- Aliases / robust
+    "tp2","pull","spd","jp","kik","bann","un-kick","un-ban","un-mute"
+}
+
+-- Build commandHandlers table
+local commandHandlers = {}
+
+-- Helper to send server command
+local function sendServer(cmdName, args)
+    pcall(function() AdminRemote:FireServer({cmd=cmdName, args=args}) end)
+    feedback.Text = "Sent server command: "..cmdName
+end
+
+-- Core client-side implementations
+
+-- Fly
+local flyState = false
+local flyForceInst = nil
+local function startFly(speed)
+    if flyState then return "Fly already on" end
+    local char = LocalPlayer.Character
+    if not char then return "No character" end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return "No HRP" end
+    flyState = true
+    speed = speed or 60
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(1e5,1e5,1e5)
+    bv.Velocity = Vector3.new(0,0,0)
+    bv.Name = "ExecutorFly"
+    bv.Parent = hrp
+    flyForceInst = bv
+    -- updater
+    spawn(function()
+        while flyState and flyForceInst and flyForceInst.Parent and LocalPlayer.Character do
+            local cam = workspace.CurrentCamera
+            local move = Vector3.new()
+            if UserInputService:IsKeyDown(Enum.KeyCode.W) then move = move + cam.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.S) then move = move - cam.CFrame.LookVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.A) then move = move - cam.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.D) then move = move + cam.CFrame.RightVector end
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) then move = move + Vector3.new(0,1,0) end
+            if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then move = move - Vector3.new(0,1,0) end
+            if move.Magnitude > 0 then
+                flyForceInst.Velocity = move.Unit * speed
+            else
+                flyForceInst.Velocity = Vector3.new(0,0,0)
+            end
+            wait(0.03)
+        end
+        if flyForceInst and flyForceInst.Parent then flyForceInst:Destroy() end
+    end)
+    return "Fly ON"
+end
+
+local function stopFly()
+    flyState = false
+    if flyForceInst and flyForceInst.Parent then
+        flyForceInst:Destroy()
+    end
+    return "Fly OFF"
+end
+
+-- Noclip
+local noclipState = false
+local noclipConn = nil
+local noclipPartsBackup = {}
+local function startNoclip()
+    if noclipState then return "Noclip already on" end
+    local char = LocalPlayer.Character
+    if not char then return "No char" end
+    noclipState = true
+    noclipConn = RunService.Stepped:Connect(function()
+        local ch = LocalPlayer.Character
+        if ch then
+            for _,part in ipairs(ch:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    if part.CanCollide then
+                        part:SetAttribute("Executor_OldCanCollide", true)
+                    end
+                    part.CanCollide = false
+                end
+            end
+        end
+    end)
+    return "Noclip ON"
+end
+
+local function stopNoclip()
+    noclipState = false
+    if noclipConn then noclipConn:Disconnect(); noclipConn = nil end
+    local ch = LocalPlayer.Character
+    if ch then
+        for _,part in ipairs(ch:GetDescendants()) do
+            if part:IsA("BasePart") then
+                if part:GetAttribute("Executor_OldCanCollide") then
+                    part.CanCollide = true
+                    part:SetAttribute("Executor_OldCanCollide", nil)
+                end
+            end
+        end
+    end
+    return "Noclip OFF"
+end
+
+-- Invisible
+local invisibleState = false
+local function startInvisible()
+    if invisibleState then return "Already invisible" end
+    local ch = LocalPlayer.Character
+    if not ch then return "No char" end
+    invisibleState = true
+    for _,o in ipairs(ch:GetDescendants()) do
+        if o:IsA("BasePart") then
+            o:SetAttribute("Executor_OldTransparency", o.Transparency)
+            o.LocalTransparencyModifier = 1
+        elseif o:IsA("Decal") or o:IsA("Texture") then
+            o:SetAttribute("Executor_OldDecalTransparency", o.Transparency)
+            o.Transparency = 1
+        end
+    end
+    return "Invisible ON"
+end
+
+local function stopInvisible()
+    if not invisibleState then return "Not invisible" end
+    local ch = LocalPlayer.Character
+    if ch then
+        for _,o in ipairs(ch:GetDescendants()) do
+            if o:IsA("BasePart") then
+                o.LocalTransparencyModifier = 0
+                local old = o:GetAttribute("Executor_OldTransparency")
+                if old then o.Transparency = old; o:SetAttribute("Executor_OldTransparency", nil) end
+            elseif o:IsA("Decal") or o:IsA("Texture") then
+                local old = o:GetAttribute("Executor_OldDecalTransparency")
+                if old then o.Transparency = old; o:SetAttribute("Executor_OldDecalTransparency", nil) end
+            end
+        end
+    end
+    invisibleState = false
+    return "Invisible OFF"
+end
+
+-- Freecam (basic)
+local freecamState = false
+local freecamConn = nil
+local savedCameraType, savedCameraCFrame
+local function startFreecam()
+    if freecamState then return "Freecam already on" end
+    local cam = workspace.CurrentCamera
+    if not cam then return "No camera" end
+    freecamState = true
+    savedCameraType = cam.CameraType
+    savedCameraCFrame = cam.CFrame
+    cam.CameraType = Enum.CameraType.Scriptable
+    freecamConn = RunService.RenderStepped:Connect(function()
+        local speed = 1
+        local dir = cam.CFrame
+        local mv = Vector3.new()
+        if UserInputService:IsKeyDown(Enum.KeyCode.W) then mv = mv + dir.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.S) then mv = mv - dir.LookVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.A) then mv = mv - dir.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.D) then mv = mv + dir.RightVector end
+        if UserInputService:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0,1,0) end
+        if UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then mv = mv - Vector3.new(0,1,0) end
+        if mv.Magnitude > 0 then
+            cam.CFrame = cam.CFrame + mv.Unit * speed
+        end
+    end)
+    return "Freecam ON"
+end
+
+local function stopFreecam()
+    if freecamConn then freecamConn:Disconnect(); freecamConn = nil end
+    local cam = workspace.CurrentCamera
+    if cam and savedCameraType then
+        cam.CameraType = savedCameraType
+        if savedCameraCFrame then cam.CFrame = savedCameraCFrame end
+    end
+    freecamState = false
+    return "Freecam OFF"
+end
+
+-- Speed / Jump
+local defaultWalkSpeed = 16
+local defaultJumpPower = 50
+local function setSpeed(val)
+    local ch = LocalPlayer.Character
+    if ch then
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.WalkSpeed = tonumber(val) or defaultWalkSpeed
+            return "WalkSpeed set to "..tostring(hum.WalkSpeed)
+        end
+    end
+    return "No humanoid"
+end
+local function resetSpeed()
+    local ch = LocalPlayer.Character
+    if ch then
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if hum then hum.WalkSpeed = defaultWalkSpeed; return "WalkSpeed reset" end
+    end
+    return "No humanoid"
+end
+local function setJump(val)
+    local ch = LocalPlayer.Character
+    if ch then
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.JumpPower = tonumber(val) or defaultJumpPower
+            return "JumpPower set to "..tostring(hum.JumpPower)
+        end
+    end
+    return "No humanoid"
+end
+local function resetJump()
+    local ch = LocalPlayer.Character
+    if ch then
+        local hum = ch:FindFirstChildOfClass("Humanoid")
+        if hum then hum.JumpPower = defaultJumpPower; return "Jump reset" end
+    end
+    return "No humanoid"
+end
+
+-- Teleport helpers (local attempts; server recommended for robust)
+local function findPlayerByNameOrId(str)
+    if not str then return nil end
+    -- try id
+    local num = tonumber(str)
+    if num then
+        return Players:GetPlayerByUserId(num)
+    end
+    -- partial match
+    str = str:lower()
+    for _,p in pairs(Players:GetPlayers()) do
+        if p.Name:lower():find(str,1,true) or (p.DisplayName and p.DisplayName:lower():find(str,1,true)) then
+            return p
+        end
+    end
+    return nil
+end
+
+local function tpToPlayer(targetStr)
+    local target = findPlayerByNameOrId(targetStr)
+    if not target or not target.Character then return "Target not found" end
+    local myChar = LocalPlayer.Character
+    if not myChar then return "No char" end
+    local hrp = myChar:FindFirstChild("HumanoidRootPart")
+    local thrp = target.Character:FindFirstChild("HumanoidRootPart")
+    if hrp and thrp then
+        hrp.CFrame = thrp.CFrame + Vector3.new(2,0,0)
+        return "Teleported to "..target.Name
+    end
+    return "Teleport failed"
+end
+
+local function bringPlayer(targetStr)
+    local target = findPlayerByNameOrId(targetStr)
+    if not target or not target.Character then return "Target not found" end
+    local thrp = target.Character:FindFirstChild("HumanoidRootPart")
+    local myhrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if thrp and myhrp then
+        thrp.CFrame = myhrp.CFrame + Vector3.new(0,0,2)
+        return "Brought "..target.Name
+    end
+    return "Bring failed"
+end
+
+-- Basic dance/spin small fun
+local spinConn
+local function spinSelf(on)
+    if on then
+        if spinConn then return "Already spinning" end
+        spinConn = RunService.RenderStepped:Connect(function(dt)
+            local ch = LocalPlayer.Character
+            if ch and ch:FindFirstChild("HumanoidRootPart") then
+                local hrp = ch.HumanoidRootPart
+                hrp.CFrame = hrp.CFrame * CFrame.Angles(0, math.rad(180)*dt, 0)
+            end
+        end)
+        return "Spin ON"
+    else
+        if spinConn then spinConn:Disconnect(); spinConn = nil end
+        return "Spin OFF"
+    end
+end
+
+-- Command handler registrations (core ones)
+local function safeWrap(fn)
+    return function(args)
+        local ok, res = pcall(fn, unpack(args))
+        if ok then
+            feedback.Text = tostring(res or "OK")
+            return res
+        else
+            feedback.Text = "Error: "..tostring(res)
+            return nil
+        end
+    end
+end
+
+-- register core handlers
+commandHandlers["fly"] = safeWrap(function(mode, speed) 
+    local m = (mode or "on"):lower()
+    if m == "on" then return startFly(tonumber(speed) or 60) end
+    if m == "off" then return stopFly() end
+    return "Usage: /fly on|off [speed]"
+end)
+commandHandlers["unfly"] = safeWrap(function() return stopFly() end)
+
+commandHandlers["noclip"] = safeWrap(function(mode)
+    local m = (mode or "on"):lower()
+    if m == "on" then return startNoclip() end
+    if m == "off" then return stopNoclip() end
+    return "Usage: /noclip on|off"
+end)
+commandHandlers["unnoclip"] = safeWrap(function() return stopNoclip() end)
+
+commandHandlers["invisible"] = safeWrap(function(mode)
+    local m = (mode or "on"):lower()
+    if m == "on" then return startInvisible() end
+    if m == "off" then return stopInvisible() end
+    return "Usage: /invisible on|off"
+end)
+commandHandlers["uninvisible"] = safeWrap(function() return stopInvisible() end)
+
+commandHandlers["freecam"] = safeWrap(function(mode)
+    local m = (mode or "on"):lower()
+    if m == "on" then return startFreecam() end
+    if m == "off" then return stopFreecam() end
+    return "Usage: /freecam on|off"
+end)
+commandHandlers["unfreecam"] = commandHandlers["freecam"]
+
+commandHandlers["speed"] = safeWrap(function(val)
+    if not val then return "Usage: /speed <value> or /speed reset" end
+    if tostring(val) == "reset" then return resetSpeed() end
+    return setSpeed(val)
+end)
+commandHandlers["speed reset"] = commandHandlers["speed"]
+
+commandHandlers["jumppower"] = safeWrap(function(val)
+    if not val then return "Usage: /jumppower <value> or /jumppower reset" end
+    if tostring(val) == "reset" then return resetJump() end
+    return setJump(val)
+end)
+commandHandlers["jumppower reset"] = commandHandlers["jumppower"]
+
+commandHandlers["tp"] = safeWrap(function(target)
+    if not target then return "Usage: /tp <player>" end
+    return tpToPlayer(target)
+end)
+commandHandlers["to"] = commandHandlers["tp"]
+commandHandlers["goto"] = commandHandlers["tp"]
+
+commandHandlers["bring"] = safeWrap(function(target)
+    if not target then return "Usage: /bring <player>" end
+    return bringPlayer(target)
+end)
+
+commandHandlers["spin"] = safeWrap(function(mode)
+    local m = (mode or "on"):lower()
+    if m == "on" then return spinSelf(true) end
+    return spinSelf(false)
+end)
+commandHandlers["spin stop"] = commandHandlers["spin"]
+
+-- server-impacting commands (proxy to server)
+local serverList = {
+    "kick","ban","unban","permadmin","admin","unadmin","shutdown","announce","msg","system","mute","unmute",
+    "jail","unjail","freeze","unfreeze","clone","unclone","spawnmodel","removeall","money add","money remove",
+    "money set","givecash","setcash","shop buy","shop sell","item grant","item revoke","balance","pay","reward",
+    "voucher","auction start","auction bid","auction end","bank deposit","bank withdraw","tax set","economy enable","economy disable",
+    "warn","resetwarns","history","shadowban","unshadowban","spectate","forcejoin","forcereset","purgechat","modlog","quickban","quickkick",
+    "minigame start","minigame stop","treasure spawn","race start","race stop","team create","team add","team remove",
+    "play","stop","pause","resume","queue add","queue next","voice mute","voice unmute","hat give","hat remove","face set",
+    "outfit equip","autofarm start","autofarm stop","autorebirth on","autoclick on","autosell on","autofish on","run"
+}
+
+local serverProxy = {}
+for _,name in ipairs(serverList) do
+    serverProxy[name] = true
+end
+
+-- generic stub handler for many commands: perform local simple feedback or send server event
+local function genericHandler(cmdName)
+    return function(...)
+        local args = {...}
+        -- if server-impacting, send
+        if serverProxy[cmdName] then
+            sendServer(cmdName, args)
+            return "Server command sent: "..cmdName
+        else
+            -- local feedback stub
+            return "Executed (stub): "..cmdName.." "..(table.concat(args," ") or "")
+        end
+    end
+end
+
+-- register all names from commandNames if not pre-registered
+for _,name in ipairs(commandNames) do
+    local key = tostring(name)
+    if not commandHandlers[key] then
+        commandHandlers[key] = safeWrap(function(...)
+            return genericHandler(key)(...)
+        end)
+    end
+end
+
+-- Helper: normalize command text (handle on/off, un- aliases)
+local function normalizeAndFind(cmdRaw)
+    local s = cmdRaw:lower()
+    s = trim(s)
+    -- direct hit
+    if commandHandlers[s] then return s end
+    -- if starts with "un" alias, map to "X off" if exists
+    if s:sub(1,2) == "un" then
+        local base = s:sub(3)
+        local offForm = base.." off"
+        if commandHandlers[offForm] then return offForm end
+        if commandHandlers[base] then return base end
+    end
+    -- if ends with "off" or "on" already handled by direct
+    -- if any alias mapping like "tp2" -> "tp"
+    local aliases = {
+        tp2 = "tp", pull = "bring", spd = "speed", jp = "jumppower", kik = "kick", bann = "ban",
+        ["un-kick"] = "unban"
+    }
+    if aliases[s] and commandHandlers[aliases[s]] then return aliases[s] end
+    -- fallback: try partial match (first full command that begins with s)
+    for k,_ in pairs(commandHandlers) do
+        if k:sub(1,#s) == s then return k end
+    end
+    return nil
+end
+
+-- Show /cmds (too many -> chunk)
+local function showAllCommands()
+    local list = {}
+    for k,_ in pairs(commandHandlers) do table.insert(list, k) end
+    table.sort(list)
+    -- chunk into groups to avoid super long message
+    local chunk = {}
+    local cur = {}
+    for i,name in ipairs(list) do
+        table.insert(cur, name)
+        if #cur >= 20 then
+            table.insert(chunk, table.concat(cur, ", "))
+            cur = {}
+        end
+    end
+    if #cur > 0 then table.insert(chunk, table.concat(cur, ", ")) end
+    for i,txt in ipairs(chunk) do
+        sysMsg("Commands ("..i.."/"..#chunk..") : "..txt)
+    end
+    feedback.Text = "Listed "..#list.." commands"
+end
+
+-- Suggestion update
+local function clearSuggestions()
+    for _,c in pairs(suggest:GetChildren()) do
+        if c:IsA("TextButton") then c:Destroy() end
+    end
+end
+
+local function updateSuggestions(text)
+    clearSuggestions()
+    if not text or text == "" then suggest.Visible = false; return end
+    if text:sub(1,1) ~= "/" then suggest.Visible = false; return end
+    local q = text:sub(2):lower()
+    if q == "" then suggest.Visible = false; return end
+    local showed = 0
+    for k,_ in pairs(commandHandlers) do
+        if k:sub(1,#q) == q then
+            local b = Instance.new("TextButton", suggest)
+            b.Size = UDim2.new(1, -8, 0, 20)
+            b.Position = UDim2.new(0, 4, 0, 4 + 22*showed)
+            b.BackgroundTransparency = 1
+            b.TextXAlignment = Enum.TextXAlignment.Left
+            b.Text = "/"..k
+            b.Font = Enum.Font.Gotham
+            b.TextSize = 14
+            b.TextColor3 = Color3.fromRGB(220,240,255)
+            b.MouseButton1Click:Connect(function()
+                inputBox.Text = "/"..k.." "
+                inputBox:CaptureFocus()
+                suggest.Visible = false
+            end)
+            showed = showed + 1
+            if showed >= 8 then break end
+        end
+    end
+    suggest.Visible = (showed > 0)
+end
+
+-- Parse and run commands
+local function parseAndRun(raw)
+    raw = tostring(raw or "")
+    raw = trim(raw)
+    if raw == "" then return end
+    if raw:sub(1,1) == "/" then raw = raw:sub(2) end
+    local parts = splitArgs(raw)
+    if #parts == 0 then return end
+    local cmdRaw = table.remove(parts, 1)
+    local normalized = normalizeAndFind(cmdRaw)
+    if not normalized then
+        -- try with full raw (some commands contain spaces like "money add")
+        local joined = cmdRaw
+        -- try extend: match two-word commands
+        if #parts >= 1 then
+            local two = cmdRaw.." "..parts[1]
+            if commandHandlers[two] then
+                table.remove(parts,1)
+                normalized = two
+            end
+        end
+    end
+    if not normalized then
+        feedback.Text = "Unknown command: "..cmdRaw
+        sysMsg("Unknown command: "..cmdRaw, Color3.fromRGB(255,120,120))
+        return
+    end
+    local fn = commandHandlers[normalized]
+    if not fn then
+        feedback.Text = "No handler"
+        return
+    end
+    -- If command is server-proxy, send to server
+    if serverProxy[normalized] then
+        sendServer(normalized, parts)
+        sysMsg("Server command sent: "..normalized)
+        return
+    end
+    -- call handler
+    local ok, res = pcall(fn, table.unpack(parts))
+    if not ok then
+        feedback.Text = "Error running "..normalized
+        sysMsg("Error running "..normalized..": "..tostring(res), Color3.fromRGB(255,100,100))
+    else
+        feedback.Text = tostring(res or "OK")
+    end
+end
+
+-- UI connections
+inputBox:GetPropertyChangedSignal("Text"):Connect(function()
+    updateSuggestions(inputBox.Text)
+end)
+
+inputBox.FocusLost:Connect(function(enter)
+    if enter then
+        parseAndRun(inputBox.Text)
+        inputBox.Text = ""
+        suggest.Visible = false
+    end
+end)
+
+execBtn.MouseButton1Click:Connect(function()
+    parseAndRun(inputBox.Text)
+    inputBox.Text = ""
+    suggest.Visible = false
+end)
+
+mobileBtn.MouseButton1Click:Connect(function()
+    -- quick open /cmds
+    showAllCommands()
+end)
+
+LocalPlayer.Chatted:Connect(function(msg)
+    if type(msg) ~= "string" then return end
+    if msg:sub(1,1) == "/" then
+        parseAndRun(msg)
+    end
+end)
+
+-- Quick keyboard toggle for input focus (Ctrl+E)
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    if input.KeyCode == Enum.KeyCode.E and UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+        inputBox:CaptureFocus()
+    end
+end)
+
+-- initial ready
+sysMsg("Ultimate Executor loaded — type /cmds to list commands.")
+feedback.Text = "Executor ready (type /cmds)"
+
+-- End of script
